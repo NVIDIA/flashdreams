@@ -32,7 +32,6 @@ class InputSource(Protocol):
             Events in timestamp order, empty when nothing arrived.
         """
         ...
-
     @abstractmethod
     def put_user_input_event(self, event: UserInputEvent) -> None:
         """Queue ``event`` for :meth:`get_user_input_events`.
@@ -41,19 +40,4 @@ class InputSource(Protocol):
         Called on the UI thread, by ``IClientWindow`` and by windows that wrap
         another window.
         """
-        ...
-
-
-@runtime_checkable
-class SessionInputSource(InputSource, Protocol):
-    """Provide user input with explicit session lifecycle."""
-
-    @abstractmethod
-    def open(self) -> None:
-        """Start a new input session."""
-        ...
-
-    @abstractmethod
-    def close(self) -> None:
-        """Finish the active input session."""
         ...
