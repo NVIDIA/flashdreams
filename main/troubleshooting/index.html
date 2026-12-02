@@ -3180,11 +3180,12 @@ that WebRTC media path.</p>
 find a working media path, or the browser may be hiding local IPs in ICE
 candidates with mDNS hostnames.</p>
 <p><strong>Fix or next step:</strong></p>
-<p>Wait until the v2 server prints <code>Open http://&lt;server-ip&gt;:8089/ in a browser.</code>
+<p>Wait until the v2 server prints its <code>Open http://127.0.0.1:8089/... in a browser</code> line.
 For remote machines, forward the documented HTTP port and open the local URL:</p>
 <div class="highlight"><pre><span></span><code>ssh<span class="w"> </span>-L<span class="w"> </span><span class="m">8089</span>:localhost:8089<span class="w"> </span>&lt;user&gt;@&lt;host&gt;
 </code></pre></div>
-<p>Then open <code>http://localhost:8089/</code>.</p>
+<p>Then click the printed link, or open <code>http://localhost:8089/</code> and paste the
+pairing code from the file the server names.</p>
 <p>If the page loads but the video still does not appear, use a setup that carries
 both the HTTP path and the WebRTC media path:</p>
 <ul>

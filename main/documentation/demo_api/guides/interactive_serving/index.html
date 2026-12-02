@@ -3025,8 +3025,9 @@ First install the integration using its <a href="../../../../models/">model page
 <span class="w">    </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--host<span class="w"> </span><span class="m">127</span>.0.0.1<span class="w"> </span>--port<span class="w"> </span><span class="m">0</span>
 </code></pre></div>
 <p>Open the URL printed by the server. Port <code>0</code> picks an available port.
-To accept connections from another machine, use <code>--host 0.0.0.0</code> and a fixed
-port, then connect to the server's address.</p>
+For another machine, configure a reusable owner token and an SSH tunnel or TLS
+ingress using <a href="../../../cli/#browser-access-and-pairing">browser access and pairing</a>.
+Nonlocal listeners require an explicit token and allowed browser origins.</p>
 <h2 id="local-window">Local window</h2>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>flashdreams-run-v2<span class="w"> </span>APPLICATION_SLUG<span class="w"> </span>--mode<span class="w"> </span>native-window
 </code></pre></div>

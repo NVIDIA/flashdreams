@@ -3254,7 +3254,8 @@ You may only use <code>--accept-eula</code> and <code>--isaac-teleop-accept-eula
 <h2 id="connect-virtual-controllers">Connect Virtual Controllers</h2>
 <p>Ensure you have completed <a href="#setup-isaac-teleop">Isaac Teleop setup</a> on your server that will run the HandDreams demo.</p>
 <ol>
-<li>Open <code>http://&lt;server-address&gt;:8081/</code> and wait for scene selection.</li>
+<li>Open <code>http://127.0.0.1:8081/</code> (forward port 8081 over SSH from another
+   machine) and wait for scene selection.</li>
 <li>Click <strong>Isaac Teleop Web Client: Open Link</strong>. Keep both tabs open.</li>
 <li>Verify the certificate link points to your server's
    <code>https://&lt;server-address&gt;:48322/</code>, accept its development certificate, and
@@ -3294,15 +3295,16 @@ in the demo viewer.</p>
 <span class="c1"># `--quest-accept-server-certificate` allows quest to accept a CloudXR development certificate. Relay TLS verification stays enabled.</span>
 </code></pre></div>
 <p>For WebRTC output use the following command:</p>
-<div class="highlight"><pre><span></span><code><span class="nv">SERVER_IP</span><span class="o">=</span><span class="m">127</span>.0.0.1<span class="w">  </span><span class="c1"># Use the server&#39;s reachable LAN IPv4 for a remote browser</span>
+<div class="highlight"><pre><span></span><code><span class="nv">SERVER_IP</span><span class="o">=</span><span class="m">127</span>.0.0.1<span class="w">  </span><span class="c1"># Use the server&#39;s LAN IPv4 for a remote controller client</span>
 env<span class="w"> </span>-u<span class="w"> </span>QUEST_META_PIN<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>flashdreams-run-v2<span class="w"> </span>handdreams<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--host<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$SERVER_IP</span><span class="s2">&quot;</span><span class="w"> </span>--port<span class="w"> </span><span class="m">8081</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--port<span class="w"> </span><span class="m">8081</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--controller-host<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$SERVER_IP</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--isaac-teleop-accept-eula<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--quest-accept-server-certificate
 
 <span class="c1"># Use the server&#39;s LAN IPv4 for `SERVER_IP`.</span>
-<span class="c1"># Connect to `http://&lt;SERVER_IP&gt;:8081/`.</span>
+<span class="c1"># Open `http://127.0.0.1:8081/`; from another machine, first run</span>
+<span class="c1"># `ssh -L 8081:127.0.0.1:8081 &lt;USER&gt;@&lt;SERVER_IP&gt;`.</span>
 <span class="c1"># The headset browser connects automatically; do not connect a virtual client.</span>
 </code></pre></div>
 <p>Continue with <a href="#physical-controller-calibration">calibration</a>.</p>
@@ -3328,7 +3330,8 @@ this succeeds without a password prompt:</p>
 <p>This command will prepare controller dependencies, copy credentials, and copy web assets
 over SSH to your laptop; model weights remain on the server. Your laptop needs direct access to
 server TCP <code>8445</code> since SSH is not setup to tunnel its connection.</p>
-<p>You may now open <code>http://&lt;SERVER_IP&gt;:8081/</code> in your browser.</p>
+<p>Forward the viewer port (<code>ssh -L 8081:127.0.0.1:8081 "&lt;USER&gt;@&lt;SERVER_IP&gt;"</code>)
+and open <code>http://127.0.0.1:8081/</code> in your browser.</p>
 <p>Continue with <a href="#physical-controller-calibration">calibration</a>.</p>
 <h3 id="physical-controller-calibration">Physical-Controller Calibration</h3>
 <ol>

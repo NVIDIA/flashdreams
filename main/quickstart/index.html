@@ -2916,9 +2916,10 @@ read access to
 <p>Launch the interactive driving demo in a browser over WebRTC:
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>flashdreams-run-v2<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>interactive-drive-omnidreams<span class="w"> </span>--mode<span class="w"> </span>webrtc<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8089</span>
-<span class="c1"># Open in browser: http://&lt;server-ip&gt;:8089/</span>
+<span class="w">    </span>--host<span class="w"> </span><span class="m">127</span>.0.0.1<span class="w"> </span>--port<span class="w"> </span><span class="m">8089</span>
+<span class="c1"># Open the link it prints in a browser.</span>
 </code></pre></div></p>
+<p>For another machine, configure <a href="../documentation/cli/#browser-access-and-pairing">browser pairing and remote access</a>.</p>
 <p>The first launch spends several minutes loading checkpoints and compiling kernels.</p>
 <p>See our <a href="../models/#running-a-model">How to Run a Model</a> for more information on the CLI run command to tune the arguments to your liking.</p>
 <ul>

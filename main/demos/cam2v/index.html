@@ -3152,7 +3152,7 @@ post-processing; model-only timing remains separate.</p>
 <p>With a postprocessor configured, <code>--postprocess-comparison-ui</code> shows the
 original video on the left and the post-processed video on the right:</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>flashdreams-run-v2<span class="w"> </span>DEMO_MODEL_SLUG<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8089</span><span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--port<span class="w"> </span><span class="m">8089</span><span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--postprocess-preset<span class="w"> </span>PRESET<span class="w"> </span>--postprocess-comparison-ui
 </code></pre></div>
 <p>The mode requires the UI and a frame-preserving postprocessor. It doubles the
@@ -3162,7 +3162,7 @@ delivered video width and may increase encoding and transfer cost.</p>
 <h2 id="model-free-demo">Model-free demo</h2>
 <p>Exercise the Cam2V UI without loading a model:</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>flashdreams-run-v2<span class="w"> </span>cam2v-dummy<span class="w"> </span>--mode<span class="w"> </span>webrtc<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8089</span><span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--port<span class="w"> </span><span class="m">8089</span><span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--step-wait-seconds<span class="w"> </span><span class="m">0</span>.9<span class="w"> </span>--frames-per-chunk<span class="w"> </span><span class="m">12</span>
 </code></pre></div>
 <hr>

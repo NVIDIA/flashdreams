@@ -3127,9 +3127,10 @@ uv<span class="w"> </span>sync<span class="w"> </span>--frozen<span class="w"> <
 <span class="w">  </span>--package<span class="w"> </span>flashdreams-cosmos3-nano-sim-auto<span class="w"> </span>--extra<span class="w"> </span>interactive-drive<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--package<span class="w"> </span>flashdreams<span class="w"> </span>--group<span class="w"> </span>cuda13
 uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>flashdreams-run-v2<span class="w"> </span>interactive-drive-cosmos3-nano-sim-auto<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8080</span>
+<span class="w">  </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--port<span class="w"> </span><span class="m">8080</span>
 </code></pre></div>
-<p>Open <code>http://&lt;server-address&gt;:8080/</code> (<code>localhost</code> for a local browser).</p>
+<p>Open the link the runner prints. From another machine, see
+<a href="../../documentation/cli/#browser-access-and-pairing">browser access and pairing</a>.</p>
 <p>See <a href="../../demos/interactive_drive/#controls">Interactive Drive controls</a> for
 driving controls. Demo page also contains info on scene selection, rollout resets, and running without the UI (mandatory on GPUs without Vulkan).</p>
 <h4 id="multi-gpu-interactive-drive">Multi-GPU Interactive Drive</h4>
@@ -3137,11 +3138,11 @@ driving controls. Demo page also contains info on scene selection, rollout reset
 (four GPUs shown):</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>torchrun<span class="w"> </span>--standalone<span class="w"> </span>--nproc_per_node<span class="o">=</span><span class="m">4</span><span class="w"> </span>--no-python<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>flashdreams-run-v2<span class="w"> </span>interactive-drive-cosmos3-nano-sim-auto<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8080</span><span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--mode<span class="w"> </span>webrtc<span class="w"> </span>--port<span class="w"> </span><span class="m">8080</span><span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--views<span class="w"> </span><span class="m">7</span><span class="w"> </span>--parallel-decode
 </code></pre></div>
 <p>Set <code>--nproc_per_node</code> to the number of GPUs to use. Rank zero serves
-<code>http://&lt;server-address&gt;:8080/</code>; camera decoding is distributed across GPUs.
+the viewer and prints its link; camera decoding is distributed across GPUs.
 Append <code>--lidar</code> after <code>--parallel-decode</code> to include generated LiDAR.
 See <a href="../../demos/interactive_drive/#controls">Interactive Drive controls</a> for how to drive around in the demo.</p>
 <div class="fd-cta-row">
