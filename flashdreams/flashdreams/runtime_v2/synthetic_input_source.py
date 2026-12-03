@@ -148,6 +148,13 @@ def _decode_event(raw_event: object) -> UserInputEvent:
     event_type_name = raw_event.get("type")
     if not isinstance(event_type_name, str):
         raise TypeError("Descriptor event type must be a string.")
+    # ponytail: v1 excludes request-correlated file results; add a synthetic
+    # file-selector backend that validates FileSelectionRequest before support.
+    if event_type_name == "selected_files":
+        raise ValueError(
+            "Synthetic input descriptor version 1 does not support "
+            "request-correlated 'selected_files' events."
+        )
     schema = _descriptor_event_schema(event_type_name)
     allowed_fields = {field.name for field in schema.fields}
     if set(raw_event) - {"type"} - allowed_fields:

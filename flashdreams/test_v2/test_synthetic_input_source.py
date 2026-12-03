@@ -165,3 +165,28 @@ def test_the_parser_rejects_unsupported_v1_forms(
 ) -> None:
     with pytest.raises((ValueError, TypeError)):
         SyntheticInputSource(_write_descriptor(tmp_path, contents))
+
+
+def test_v1_rejects_request_correlated_selected_files(tmp_path: Path) -> None:
+    path = _write_descriptor(
+        tmp_path,
+        _descriptor(
+            [
+                {
+                    "on": "ui_loop",
+                    "at": 0,
+                    "event": {
+                        "type": "selected_files",
+                        "request_id": "open-1",
+                        "status": "cancelled",
+                    },
+                }
+            ]
+        ),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="does not support request-correlated 'selected_files' events",
+    ):
+        SyntheticInputSource(path)
