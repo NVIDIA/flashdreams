@@ -133,6 +133,33 @@ def test_an_mp4_run_can_replay_a_synthetic_input_file(tmp_path: Path) -> None:
     assert window.primary_window.path == tmp_path / "clip.mp4"
 
 
+def test_a_webm_run_can_replay_a_synthetic_input_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class _WebmWindow(NullClientWindow):
+        def __init__(self, path: Path) -> None:
+            super().__init__()
+            self.path = path
+
+    monkeypatch.setattr(client_window_factory, "WebmClientWindow", _WebmWindow)
+    window = create_client_window(
+        _parsed(
+            [
+                "--mode",
+                "webm",
+                "--output-path",
+                str(tmp_path / "clip.webm"),
+                "--synthetic-input-file",
+                str(_write_descriptor(tmp_path, {"version": 1, "events": []})),
+            ]
+        )
+    )
+
+    assert isinstance(window, CompositeClientWindow)
+    assert isinstance(window.primary_window, _WebmWindow)
+    assert window.primary_window.path == tmp_path / "clip.webm"
+
+
 def test_failed_composition_closes_the_primary_window(tmp_path: Path) -> None:
     class ClosingNullClientWindow(NullClientWindow):
         closed = False
