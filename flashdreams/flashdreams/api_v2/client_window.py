@@ -137,6 +137,11 @@ class IClientWindow(InputSource, OutputSink, ABC):
         """
         pass
 
+    # Optional to implement
+    def ui_step_completed(self) -> None:
+        """Observe one successfully completed UI-loop step."""
+        pass
+
     # File Selector Methods & Members
     _active_file_selector: tuple[int, FileSelectionRequest] | None = None
     _last_file_selector_id = 0
