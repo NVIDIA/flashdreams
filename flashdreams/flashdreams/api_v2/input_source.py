@@ -32,6 +32,7 @@ class InputSource(Protocol):
             Events in timestamp order, empty when nothing arrived.
         """
         ...
+
     @abstractmethod
     def put_user_input_event(self, event: UserInputEvent) -> None:
         """Queue ``event`` for :meth:`get_user_input_events`.

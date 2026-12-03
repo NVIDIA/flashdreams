@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import pytest
+from numpy import uint64
 
 from flashdreams.runtime_v2.synthetic_input_source import SyntheticInputSource
 from flashdreams.runtime_v2.user_input_event import (
@@ -122,6 +123,24 @@ def test_replacement_session_rebases_timestamps_without_replaying_events(
     assert len(second) == 1
     assert isinstance(second[0], CloseUserInputEvent)
     assert second[0].get_timestamp() == 11
+
+
+def test_queued_events_use_the_session_clock_and_are_returned_once(
+    tmp_path: Path,
+) -> None:
+    clock = _Clock(1_000_000)
+    source = SyntheticInputSource(
+        _write_descriptor(tmp_path, _descriptor([])), clock_ns=clock
+    )
+    source.start_session()
+    clock.now_ns = 1_009_000
+
+    source.put_user_input_event(ResetUserInputEvent(timestamp=uint64(0)))
+
+    events = source.get_user_input_events().get_events()
+    assert len(events) == 1
+    assert events[0].get_timestamp() == 9
+    assert source.get_user_input_events().get_events() == []
 
 
 @pytest.mark.parametrize(

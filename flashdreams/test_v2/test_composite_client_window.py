@@ -10,10 +10,12 @@ from numpy import uint64
 
 from flashdreams.api_v2.client_window import ClientWindowLink, IClientWindow
 from flashdreams.api_v2.input_source import InputSource
+from flashdreams.api_v2.user_input_event import UserInputEvent
 from flashdreams.runtime_v2.composite_client_window import (
     CompositeClientWindow,
     CompositeClientWindowError,
 )
+from flashdreams.runtime_v2.selected_file import FileSelectionRequest
 from flashdreams.runtime_v2.session_desc import SessionDesc
 from flashdreams.runtime_v2.step_result import StepResult
 from flashdreams.runtime_v2.user_input_event import (
@@ -26,7 +28,7 @@ from flashdreams.runtime_v2.user_input_events import UserInputEvents
 pytestmark = pytest.mark.ci_cpu
 
 
-class _Window:
+class _Window(IClientWindow):
     def __init__(
         self,
         calls: list[object] | None = None,
@@ -40,6 +42,17 @@ class _Window:
 
     def get_user_input_events(self) -> UserInputEvents:
         return UserInputEvents([FocusUserInputEvent(timestamp=uint64(0))])
+
+    def put_user_input_event(self, event: UserInputEvent) -> None:
+        self.calls.append(("put", event))
+
+    def _request_file_selector(
+        self, selector_id: int, request: FileSelectionRequest
+    ) -> None:
+        self.calls.append(("selector", selector_id, request))
+
+    def _cancel_active_file_selectors(self) -> None:
+        self.calls.append(("selector", "cancel"))
 
     def open(self, session_desc: SessionDesc) -> None:
         self.calls.append(("primary", "open", session_desc))
@@ -73,6 +86,9 @@ class _InputSource(InputSource):
 
     def get_user_input_events(self) -> UserInputEvents:
         return UserInputEvents([self._event])
+
+    def put_user_input_event(self, event: UserInputEvent) -> None:
+        self._event = cast(ResetUserInputEvent | CloseUserInputEvent, event)
 
 
 class _OutputSink:
@@ -141,6 +157,23 @@ def test_requests_route_only_to_the_primary_window() -> None:
         ("hide", True),
         ("lock", True),
         (320, 180),
+    ]
+
+
+def test_injected_events_and_file_selectors_route_to_the_primary_window() -> None:
+    primary = _Window()
+    window = CompositeClientWindow(cast(IClientWindow, primary))
+    event = ResetUserInputEvent(timestamp=uint64(0))
+    request = FileSelectionRequest(request_id="open", initial_path="")
+
+    window.put_user_input_event(event)
+    window.request_file_selector(request)
+    window.flush_file_selectors()
+
+    assert primary.calls == [
+        ("put", event),
+        ("selector", 1, request),
+        ("selector", "cancel"),
     ]
 
 

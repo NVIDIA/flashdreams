@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from flashdreams.api_v2.client_window import ClientWindowLink, IClientWindow
 from flashdreams.api_v2.input_source import InputSource
 from flashdreams.api_v2.output_sink import OutputSink
+from flashdreams.api_v2.user_input_event import UserInputEvent
 from flashdreams.runtime_v2.session_desc import SessionDesc
 from flashdreams.runtime_v2.step_result import StepResult
 from flashdreams.runtime_v2.user_input_events import UserInputEvents
@@ -67,6 +68,14 @@ class CompositeClientWindow(IClientWindow):
         for source in self._secondary_input_sources:
             events.extend(source.get_user_input_events().get_events())
         return UserInputEvents(events)
+
+    def put_user_input_event(self, event: UserInputEvent) -> None:
+        """Queue an event on the primary window."""
+        self._primary_window.put_user_input_event(event)
+
+    def _file_selector_owner(self) -> IClientWindow:
+        """Keep file-selector requests and results on the primary window."""
+        return self._primary_window
 
     def ui_step_completed(self) -> None:
         """Notify interested secondary components after a UI-loop step."""

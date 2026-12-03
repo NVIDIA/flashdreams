@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import MISSING, dataclass, fields, replace
 from enum import Enum
 from pathlib import Path
-from typing import Literal, Union, get_args, get_origin, get_type_hints
+from typing import Literal, Union, cast, get_args, get_origin, get_type_hints
 
 from numpy import uint64
 
@@ -70,12 +70,14 @@ class SyntheticInputSource(InputSource):
         self._events = _load_descriptor(Path(path))
         self._clock_ns = clock_ns
         self._session_started_ns: int | None = None
+        self._input_events: list[UserInputEvent] = []
         self._next_event_index = 0
         self._ui_step = 0
 
     def start_session(self) -> None:
         """Start a new session-relative clock without resetting replay state."""
         self._session_started_ns = self._clock_ns()
+        self._input_events.clear()
 
     def end_session(self) -> None:
         """Clear the active session clock."""
@@ -89,7 +91,7 @@ class SyntheticInputSource(InputSource):
                 "SyntheticInputSource.start_session() must run before polling."
             )
         elapsed_us = uint64(max(0, self._clock_ns() - started_ns) // 1_000)
-        released: list[UserInputEvent] = []
+        released, self._input_events = self._input_events, []
         while (
             self._next_event_index < len(self._events)
             and self._events[self._next_event_index].step <= self._ui_step
@@ -98,6 +100,12 @@ class SyntheticInputSource(InputSource):
             released.append(replace(scheduled.event, timestamp=elapsed_us))
             self._next_event_index += 1
         return UserInputEvents(released)
+
+    def put_user_input_event(self, event: UserInputEvent) -> None:
+        """Queue an event with the active session's timestamp."""
+        started_ns = self._session_started_ns
+        elapsed_ns = 0 if started_ns is None else max(0, self._clock_ns() - started_ns)
+        self._input_events.append(replace(event, timestamp=uint64(elapsed_ns // 1_000)))
 
     def ui_step_completed(self) -> None:
         """Advance the replay schedule after one UI-loop step completes."""
@@ -133,6 +141,7 @@ def _decode_scheduled_event(raw_event: object) -> _ScheduledEvent:
         raise ValueError(
             "Each descriptor event must contain exactly 'on', 'at', and 'event'."
         )
+    raw_event = cast(dict[str, object], raw_event)
     if raw_event["on"] != "ui_loop":
         raise ValueError("Descriptor event 'on' must be 'ui_loop'.")
     step = raw_event["at"]
@@ -145,6 +154,7 @@ def _decode_event(raw_event: object) -> UserInputEvent:
     """Decode an event using its concrete ``UserInputEvent`` field names."""
     if not isinstance(raw_event, dict):
         raise TypeError("Descriptor event payload must be a JSON object.")
+    raw_event = cast(dict[str, object], raw_event)
     event_type_name = raw_event.get("type")
     if not isinstance(event_type_name, str):
         raise TypeError("Descriptor event type must be a string.")

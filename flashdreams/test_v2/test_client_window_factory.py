@@ -10,8 +10,8 @@ so what is covered here is each mode answering for itself.
 import argparse
 import asyncio
 import io
-import sys
 import json
+import sys
 from pathlib import Path
 
 import pytest

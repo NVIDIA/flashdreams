@@ -5,7 +5,7 @@
 
 import logging
 import math
-from abc import ABC, abstractmethod
+from abc import ABC
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import final
@@ -141,6 +141,11 @@ class IClientWindow(InputSource, OutputSink, ABC):
     _active_file_selector: tuple[int, FileSelectionRequest] | None = None
     _last_file_selector_id = 0
 
+    # Optional to implement
+    def _file_selector_owner(self) -> "IClientWindow":
+        """Return the window that owns file-selector state."""
+        return self
+
     @final
     def request_file_selector(self, request: FileSelectionRequest) -> None:
         """Request for IClientWindow to open a file selector; the result of the
@@ -153,6 +158,10 @@ class IClientWindow(InputSource, OutputSink, ABC):
         Args:
             request: Selector request queued by the UI loop.
         """
+        owner = self._file_selector_owner()
+        if owner is not self:
+            owner.request_file_selector(request)
+            return
         if self._active_file_selector is not None:
             self.put_user_input_event(
                 _selected_files_event(request, SelectedFilesStatus.BUSY)
@@ -174,6 +183,10 @@ class IClientWindow(InputSource, OutputSink, ABC):
         The window withdraws a picker still on screen where it can; whatever
         that picker returns is dropped.
         """
+        owner = self._file_selector_owner()
+        if owner is not self:
+            owner.flush_file_selectors()
+            return
         active = self._active_file_selector
         self._active_file_selector = None
         if active is not None:
