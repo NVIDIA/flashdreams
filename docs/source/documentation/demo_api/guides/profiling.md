@@ -90,11 +90,14 @@ Sources without a shared clock origin leave the two source-input metrics absent.
 | Profiler metric | Host checkpoint |
 | --- | --- |
 | `input.ui_claim_ms` | The UI loop begins a run that claims the input. |
-| `input.window_write_ms` | The first successful `window.write` return after that claim, within the same reset generation. |
+| `input.window_write_ms` | The first successful `window.write` return after that claim, within the same reset generation and input owner. |
 
 Both metrics average all inputs completed since the previous collection.
 A focus event at timestamp 0 restates focus carried into the session, so it
-has no arrival time and both metrics skip it.
+has no arrival time and both metrics skip it. A synthetic
+`InputOwnerChangedUserInputEvent` marks a peer handoff, so both metrics skip it
+and discard pending inputs from the prior owner before a later window write
+completes.
 `_max_ms` and `_count` report that collection's maximum and count. The
 `_avg_ms`, `_session_max_ms` and `_session_count` forms cover the session.
 Integer timestamp sums preserve precision and keep pending storage constant
@@ -114,7 +117,10 @@ metrics use the separate checkpoints above. Selecting a model frame precedes
 the UI's actual window write. The UI may also write a held pre-input frame.
 
 Native-window completion includes the presenter call. WebRTC completion covers
-host-side output handling and sender-mailbox admission when a track exists.
+host-side output handling up to `window.write` returning. The WebRTC video track
+admits a frame to its sender mailbox only while the track is open and media is
+connected, and rejects frames when closed or media is disconnected, so a
+`window.write` return does not guarantee sender acceptance or browser delivery.
 Transport delivery, browser decode, physical display and a causal response to
 the input require their own telemetry. Profiling adds host work, and
 `--stats-path` also enables synchronized CUDA stage timing. Compare runs with
