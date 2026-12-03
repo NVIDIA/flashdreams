@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""CPU tests for composing a primary window with secondary I/O."""
+"""CPU tests for composing a primary window with auxiliary input."""
 
 from typing import cast
 
@@ -15,13 +15,17 @@ from flashdreams.runtime_v2.composite_client_window import (
     CompositeClientWindow,
     CompositeClientWindowError,
 )
-from flashdreams.runtime_v2.selected_file import FileSelectionRequest
+from flashdreams.runtime_v2.selected_file import (
+    FileSelectionRequest,
+    SelectedFilesStatus,
+)
 from flashdreams.runtime_v2.session_desc import SessionDesc
 from flashdreams.runtime_v2.step_result import StepResult
 from flashdreams.runtime_v2.user_input_event import (
     CloseUserInputEvent,
     FocusUserInputEvent,
     ResetUserInputEvent,
+    SelectedFilesUserInputEvent,
 )
 from flashdreams.runtime_v2.user_input_events import UserInputEvents
 
@@ -91,38 +95,6 @@ class _InputSource(InputSource):
         self._event = cast(ResetUserInputEvent | CloseUserInputEvent, event)
 
 
-class _OutputSink:
-    def __init__(
-        self,
-        name: str,
-        calls: list[object],
-        *,
-        open_error: BaseException | None = None,
-        write_error: BaseException | None = None,
-        close_error: BaseException | None = None,
-    ) -> None:
-        self._name = name
-        self._calls = calls
-        self._open_error = open_error
-        self._write_error = write_error
-        self._close_error = close_error
-
-    def open(self, session_desc: SessionDesc) -> None:
-        self._calls.append((self._name, "open", session_desc))
-        if self._open_error is not None:
-            raise self._open_error
-
-    def write(self, result: StepResult) -> None:
-        self._calls.append((self._name, "write", result))
-        if self._write_error is not None:
-            raise self._write_error
-
-    def close(self) -> None:
-        self._calls.append((self._name, "close"))
-        if self._close_error is not None:
-            raise self._close_error
-
-
 def test_the_composite_preserves_primary_and_secondary_input_order() -> None:
     reset = ResetUserInputEvent(timestamp=uint64(0))
     close = CloseUserInputEvent(timestamp=uint64(0))
@@ -168,23 +140,27 @@ def test_injected_events_and_file_selectors_route_to_the_primary_window() -> Non
 
     window.put_user_input_event(event)
     window.request_file_selector(request)
+    primary._complete_file_selector(1, SelectedFilesStatus.CANCELLED)
+    window.request_file_selector(request)
     window.flush_file_selectors()
 
-    assert primary.calls == [
-        ("put", event),
-        ("selector", 1, request),
+    assert primary.calls[0:2] == [("put", event), ("selector", 1, request)]
+    completion = primary.calls[2]
+    assert isinstance(completion, tuple)
+    assert completion[0] == "put"
+    assert isinstance(completion[1], SelectedFilesUserInputEvent)
+    assert completion[1].status is SelectedFilesStatus.CANCELLED
+    assert primary.calls[3:] == [
+        ("selector", 2, request),
         ("selector", "cancel"),
     ]
 
 
-def test_lifecycle_and_results_reach_primary_and_every_secondary_sink() -> None:
+def test_lifecycle_and_results_reach_the_primary_window() -> None:
     calls: list[object] = []
     primary = _Window(calls)
-    first = _OutputSink("first", calls)
-    second = _OutputSink("second", calls)
     window = CompositeClientWindow(
         cast(IClientWindow, primary),
-        secondary_output_sinks=(first, second),
         on_open=lambda: calls.append(("inputs", "open")),
         on_close=lambda: calls.append(("inputs", "close")),
         on_ui_step_completed=lambda: calls.append(("inputs", "ui_step")),
@@ -198,33 +174,23 @@ def test_lifecycle_and_results_reach_primary_and_every_secondary_sink() -> None:
     window.close()
 
     assert window.primary_window is primary
-    assert window.secondary_output_sinks == (first, second)
     assert calls == [
         ("primary", "open", session_desc),
-        ("first", "open", session_desc),
-        ("second", "open", session_desc),
         ("inputs", "open"),
         ("primary", "write", result),
-        ("first", "write", result),
-        ("second", "write", result),
         ("inputs", "ui_step"),
         ("inputs", "close"),
-        ("second", "close"),
-        ("first", "close"),
         ("primary", "close"),
     ]
 
 
-def test_open_failure_rolls_back_only_opened_components_in_reverse_order() -> None:
+def test_input_open_failure_rolls_back_the_primary_window() -> None:
     calls: list[object] = []
     failure = RuntimeError("open failed")
     window = CompositeClientWindow(
         cast(IClientWindow, _Window(calls)),
-        secondary_output_sinks=(
-            _OutputSink("first", calls),
-            _OutputSink("failing", calls, open_error=failure),
-            _OutputSink("unreached", calls),
-        ),
+        on_open=lambda: (_ for _ in ()).throw(failure),
+        on_close=lambda: calls.append(("inputs", "close")),
     )
     session_desc = cast(SessionDesc, object())
 
@@ -234,20 +200,33 @@ def test_open_failure_rolls_back_only_opened_components_in_reverse_order() -> No
     assert raised.value is failure
     assert calls == [
         ("primary", "open", session_desc),
-        ("first", "open", session_desc),
-        ("failing", "open", session_desc),
-        ("first", "close"),
+        ("inputs", "close"),
         ("primary", "close"),
     ]
 
 
-def test_replacement_session_reopens_every_component_in_order() -> None:
+def test_primary_open_failure_does_not_close_an_unopened_window() -> None:
+    calls: list[object] = []
+    failure = RuntimeError("primary open failed")
+    window = CompositeClientWindow(
+        cast(IClientWindow, _Window(calls, open_error=failure))
+    )
+
+    with pytest.raises(RuntimeError, match="primary open failed") as raised:
+        window.open(cast(SessionDesc, object()))
+
+    assert raised.value is failure
+    assert len(calls) == 1
+    call = calls[0]
+    assert isinstance(call, tuple)
+    assert call[0:2] == ("primary", "open")
+
+
+def test_replacement_session_reopens_the_primary_and_input_lifecycle() -> None:
     calls: list[object] = []
     primary = _Window(calls)
-    secondary = _OutputSink("secondary", calls)
     window = CompositeClientWindow(
         cast(IClientWindow, primary),
-        secondary_output_sinks=(secondary,),
         on_open=lambda: calls.append(("inputs", "open")),
     )
     first = cast(SessionDesc, object())
@@ -258,55 +237,23 @@ def test_replacement_session_reopens_every_component_in_order() -> None:
 
     assert calls == [
         ("primary", "open", first),
-        ("secondary", "open", first),
         ("inputs", "open"),
         ("primary", "open", second),
-        ("secondary", "open", second),
         ("inputs", "open"),
     ]
 
 
-def test_write_failure_fails_fast() -> None:
-    calls: list[object] = []
-    failure = RuntimeError("write failed")
-    window = CompositeClientWindow(
-        cast(IClientWindow, _Window(calls)),
-        secondary_output_sinks=(
-            _OutputSink("failing", calls, write_error=failure),
-            _OutputSink("unreached", calls),
-        ),
-    )
-    result = cast(StepResult, object())
-
-    with pytest.raises(RuntimeError, match="write failed"):
-        window.write(result)
-
-    assert calls == [
-        ("primary", "write", result),
-        ("failing", "write", result),
-    ]
-
-
-def test_close_attempts_every_component_and_reports_every_failure() -> None:
+def test_close_reports_input_and_primary_failures() -> None:
     calls: list[object] = []
     input_error = RuntimeError("input close failed")
-    sink_error = RuntimeError("sink close failed")
     primary_error = RuntimeError("primary close failed")
     window = CompositeClientWindow(
         cast(IClientWindow, _Window(calls, close_error=primary_error)),
-        secondary_output_sinks=(
-            _OutputSink("first", calls),
-            _OutputSink("second", calls, close_error=sink_error),
-        ),
         on_close=lambda: (_ for _ in ()).throw(input_error),
     )
 
     with pytest.raises(CompositeClientWindowError) as raised:
         window.close()
 
-    assert raised.value.errors == (input_error, sink_error, primary_error)
-    assert calls == [
-        ("second", "close"),
-        ("first", "close"),
-        ("primary", "close"),
-    ]
+    assert raised.value.errors == (input_error, primary_error)
+    assert calls == [("primary", "close")]
