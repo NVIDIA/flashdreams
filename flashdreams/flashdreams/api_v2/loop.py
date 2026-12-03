@@ -36,6 +36,7 @@ from flashdreams.runtime_v2.selected_file import (
 from flashdreams.runtime_v2.step_result import StepResult
 from flashdreams.runtime_v2.user_input_event import (
     CloseUserInputEvent,
+    InputOwnerChangedUserInputEvent,
     UserInputEvent,
 )
 from flashdreams.runtime_v2.user_input_events import UserInputEvents
@@ -242,7 +243,9 @@ class ILoop(ABC, Generic[StateT]):
         generation: int,
     ) -> _LoopRunResult:
         """Add newly available user events to the prepared run."""
-        self._pending_user_events.extend(events.get_events())
+        self._pending_user_events = UserInputEvents(
+            self._pending_user_events + events.get_events()
+        ).get_events()
         transition = _parse_lifecycle_events(self._pending_user_events)
         if transition is not None:
             self._pending_user_events.clear()
@@ -277,9 +280,17 @@ class ILoop(ABC, Generic[StateT]):
         if step_completed:
             self.latest_result = result
         self._step_index += 1
-        # Input read by a run with no step is dropped, such as an ON_DEMAND UI
-        # tick without a new frame.
-        self._pending_user_events.clear()
+        # A skipped UI tick must still release held controls at its next step.
+        # Other input read without a step retains the ordinary drop policy.
+        self._pending_user_events = (
+            []
+            if step_completed
+            else [
+                event
+                for event in self._pending_user_events
+                if isinstance(event, InputOwnerChangedUserInputEvent)
+            ]
+        )
 
     @final
     def _shutdown(self) -> None:
@@ -414,7 +425,7 @@ class IModelLoop(ILoop[StateT], ABC):
                 elif stopping:
                     break
                 events, generation = event_buffer.read(reader_id)
-                received_ns = event_buffer.last_read_received_ns(reader_id)
+                pre_pace_received_ns = event_buffer.last_read_received_ns(reader_id)
                 if step_control is not None:
                     events, generation = step_control.inputs(events, generation)
                 result: list[StepResult] | None = None
@@ -440,7 +451,7 @@ class IModelLoop(ILoop[StateT], ABC):
                         break
                     # Every rank finishes preparation before entering the fresh-input broadcast.
                     events, generation = event_buffer.read(reader_id)
-                    received_ns.extend(event_buffer.last_read_received_ns(reader_id))
+                    received_ns = event_buffer.last_read_received_ns(reader_id)
                     if step_control is not None:
                         events, generation = step_control.inputs(events, generation)
                     try:
@@ -472,6 +483,15 @@ class IModelLoop(ILoop[StateT], ABC):
                                 ]
                             )
                             unpublished_inputs.clear()
+                    if pre_pace_received_ns:
+                        if any(
+                            isinstance(event, InputOwnerChangedUserInputEvent)
+                            for event in events.get_events()
+                        ):
+                            # The ownership boundary dropped the pre-pacing input.
+                            self.profiler.input_dropped(pre_pace_received_ns)
+                        else:
+                            received_ns = pre_pace_received_ns + received_ns
                     # Admission commits every rank to this step. A later UI stop is
                     # handled at the next boundary, never by skipping a collective.
                     assert run.step_index is not None
