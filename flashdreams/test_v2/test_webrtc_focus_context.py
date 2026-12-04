@@ -5,11 +5,18 @@
 
 import json
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
+from flashdreams.runtime_v2.composite_client_window import CompositeClientWindow
 from flashdreams.runtime_v2.session_desc import SessionDesc
-from flashdreams.runtime_v2.user_input_event import FocusUserInputEvent
+from flashdreams.runtime_v2.synthetic_input_source import SyntheticInputSource
+from flashdreams.runtime_v2.user_input_event import (
+    CloseUserInputEvent,
+    FocusUserInputEvent,
+    ResetUserInputEvent,
+)
 from flashdreams.runtime_v2.video_tensor import VideoTensorLayout
 
 pytestmark = pytest.mark.ci_cpu
@@ -155,3 +162,61 @@ def test_focus_state_survives_a_session_handoff_and_legacy_input_still_works():
         send({"type": "keyboard", "key": "w", "pressed": True})
         [key] = window.get_user_input_events().get_events()
         assert key.key == "w"
+
+
+def test_composite_replacement_preserves_replay_and_rebases_timestamps(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("aiortc")
+    from flashdreams.runtime_v2.webrtc_client_window import WebRTCClientWindow
+
+    descriptor = tmp_path / "input.json"
+    descriptor.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "events": [
+                    {"on": "ui_loop", "at": 0, "event": {"type": "reset"}},
+                    {"on": "ui_loop", "at": 1, "event": {"type": "close"}},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    source = SyntheticInputSource(
+        descriptor,
+        clock_ns=iter((1_000_000, 1_005_000, 2_000_000, 2_007_000)).__next__,
+    )
+    window = CompositeClientWindow(
+        WebRTCClientWindow(),
+        secondary_input_sources=(source,),
+        on_open=source.start_session,
+        on_close=source.end_session,
+        on_ui_step_completed=source.ui_step_completed,
+    )
+
+    try:
+        window.open(
+            SessionDesc(
+                output_layout=VideoTensorLayout.tchw,
+                video_width=4,
+                video_height=4,
+            )
+        )
+        first = window.get_user_input_events().get_events()
+        window.ui_step_completed()
+        window.open(
+            SessionDesc(
+                output_layout=VideoTensorLayout.tchw,
+                video_width=4,
+                video_height=4,
+            )
+        )
+        second = window.get_user_input_events().get_events()
+
+        assert [type(event) for event in first] == [ResetUserInputEvent]
+        assert first[0].get_timestamp() == 5
+        assert [type(event) for event in second] == [CloseUserInputEvent]
+        assert second[0].get_timestamp() == 7
+    finally:
+        window.close()
