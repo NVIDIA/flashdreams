@@ -9,11 +9,15 @@ import json
 
 import numpy as np
 import pytest
-from omnidreams_game_engine.api.v0.assembly import ChunkAssembler
+from omnidreams_game_engine.api.v0.assembly import TRACK_SEPARATOR, ChunkAssembler
 from omnidreams_game_engine.api.v0.state import ActorState, FluStateCodec, FrameState
 from omnidreams_game_engine.api.v0.stub_engine import ScriptedDrive
 from omnidreams_game_engine.api.v0.timeline import ChunkTimeline
-from omnidreams_game_engine.types import DriverCommand, VehicleState
+from omnidreams_game_engine.types import (
+    DriverCommand,
+    DynamicActorTrajectory,
+    VehicleState,
+)
 
 pytestmark = pytest.mark.ci_cpu
 
@@ -109,18 +113,19 @@ def test_trajectory_carries_poses_states_commands_and_timestamps() -> None:
     )
 
 
-def test_actors_appearing_and_leaving_are_split_into_tracks() -> None:
+def test_actors_missing_from_a_frame_get_one_track_per_frame() -> None:
     car = _actor("car-1", 10.0)
     ped = _actor("ped-2", 3.0)
+    bus = _actor("bus-3", 20.0)
     presence = {
-        5: (car,),
-        6: (car, ped),
-        7: (car, ped),
-        8: (ped,),
-        9: (car,),
-        10: (car,),
-        11: (),
-        12: (car,),
+        5: (car, bus),
+        6: (car, ped, bus),
+        7: (car, ped, bus),
+        8: (ped, bus),
+        9: (car, bus),
+        10: (car, bus),
+        11: (bus,),
+        12: (car, bus),
     }
     assembler = _assembler()
     for g in range(13):
@@ -130,14 +135,88 @@ def test_actors_appearing_and_leaving_are_split_into_tracks() -> None:
     assert chunk is not None
     trajectory = chunk.to_trajectory(ChunkTimeline(), base_timestamp_us=0)
     tracks = {actor.entity_id: actor for actor in trajectory.dynamic_actors}
-    assert sorted(tracks) == ["car-1", "car-1~1", "car-1~2", "ped-2"]
+    assert sorted(tracks) == [
+        "bus-3",
+        *(f"car-1~{n}" if n else "car-1" for n in range(6)),
+        "ped-2",
+        "ped-2~1",
+        "ped-2~2",
+    ]
     timestamps = trajectory.timestamps_us
-    np.testing.assert_array_equal(tracks["car-1"].timestamps_us, timestamps[0:3])
-    np.testing.assert_array_equal(tracks["car-1~1"].timestamps_us, timestamps[4:6])
-    np.testing.assert_array_equal(tracks["car-1~2"].timestamps_us, timestamps[7:8])
-    np.testing.assert_array_equal(tracks["ped-2"].timestamps_us, timestamps[1:4])
-    assert tracks["ped-2"].translations_world.shape == (3, 3)
+    np.testing.assert_array_equal(tracks["bus-3"].timestamps_us, timestamps)
+    assert tracks["bus-3"].translations_world.shape == (8, 3)
+    car_frames = [0, 1, 2, 4, 5, 7]
+    for number, index in enumerate(car_frames):
+        track = tracks[f"car-1~{number}" if number else "car-1"]
+        np.testing.assert_array_equal(track.timestamps_us, timestamps[[index]])
+        assert track.translations_world.shape == (1, 3)
+    for number, index in enumerate([1, 2, 3]):
+        track = tracks[f"ped-2~{number}" if number else "ped-2"]
+        np.testing.assert_array_equal(track.timestamps_us, timestamps[[index]])
     assert all(track.is_simulated for track in tracks.values())
+
+
+_LUDUS_MAX_EXTRAPOLATION_US = 500_000
+"""Default extrapolation limit of ``LudusCudaTimestampedContext``."""
+
+
+def _ludus_draws(track: DynamicActorTrajectory, timestamp_us: int) -> bool:
+    """Return whether Ludus draws the track's box at ``timestamp_us``.
+
+    Mirrors the visibility test of ``cubePoolInterpolate`` in
+    ``ludus_renderer/_cpp/render/ludus_cuda.cu``: a track of two or more
+    samples is extrapolated up to the limit before its first and after its
+    last sample, a track of one sample is drawn only at its own timestamp.
+    """
+    first = int(track.timestamps_us[0])
+    last = int(track.timestamps_us[-1])
+    extrapolates = len(track.timestamps_us) >= 2
+    if timestamp_us < first:
+        return extrapolates and first - timestamp_us <= _LUDUS_MAX_EXTRAPOLATION_US
+    if timestamp_us > last:
+        return extrapolates and timestamp_us - last <= _LUDUS_MAX_EXTRAPOLATION_US
+    return True
+
+
+def test_actors_are_drawn_only_on_the_frames_that_report_them() -> None:
+    presence = {
+        "car-1": (5, 6, 7, 9, 10, 12),
+        "ped-2": (6, 7, 8),
+        "van-3": (9, 10, 11, 12),
+        "bus-4": tuple(range(5, 13)),
+    }
+    assembler = _assembler()
+    for g in range(13):
+        actors = tuple(
+            _actor(entity_id, 10.0 * number + g)
+            for number, (entity_id, frames) in enumerate(presence.items())
+            if g in frames
+        )
+        assembler.add(1, _frame(g, actors=actors))
+    assert assembler.take(0) is not None
+    chunk = assembler.take(1)
+    assert chunk is not None
+    trajectory = chunk.to_trajectory(ChunkTimeline(), base_timestamp_us=0)
+    for frame, timestamp in zip(chunk.frames, trajectory.timestamps_us, strict=True):
+        drawn = [
+            track
+            for track in trajectory.dynamic_actors
+            if _ludus_draws(track, int(timestamp))
+        ]
+        drawn_ids = sorted(track.entity_id.split(TRACK_SEPARATOR)[0] for track in drawn)
+        assert drawn_ids == sorted(actor.entity_id for actor in frame.actors), (
+            f"frame {frame.g}"
+        )
+        reported = {actor.entity_id: actor for actor in frame.actors}
+        for track in drawn:
+            (sample,) = np.flatnonzero(track.timestamps_us == timestamp)
+            np.testing.assert_array_equal(
+                track.translations_world[sample],
+                reported[track.entity_id.split(TRACK_SEPARATOR)[0]].position_world,
+            )
+    full = [t for t in trajectory.dynamic_actors if t.entity_id.startswith("bus-4")]
+    assert len(full) == 1
+    np.testing.assert_array_equal(full[0].timestamps_us, trajectory.timestamps_us)
 
 
 def test_flu_state_codec_round_trips_exactly_through_json() -> None:

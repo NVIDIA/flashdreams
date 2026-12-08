@@ -15,7 +15,7 @@ from omnidreams_game_engine.api.v0.timeline import ChunkTimeline
 from omnidreams_game_engine.types import DynamicActorTrajectory, TrajectoryChunk
 
 TRACK_SEPARATOR = "~"
-"""Joins an actor id and its track number when a gap splits its track."""
+"""Joins an actor id and a track number when the actor has several tracks."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,23 +74,28 @@ class ExternalChunk:
 def actor_tracks(
     frames: tuple[FrameState, ...], timestamps_us: np.ndarray
 ) -> tuple[DynamicActorTrajectory, ...]:
-    """Return one trajectory per actor and contiguous run of frames.
+    """Return the actor tracks of a chunk, each drawn only where it was reported.
 
-    An actor missing from some frames of a chunk is split at the gap; the
-    second and later runs get ``<id>~<n>``. Tracks are marked simulated so the
-    renderer rebuilds their boxes every chunk.
+    Ludus draws a track of two or more samples up to 0.5 s before its first
+    and after its last sample, longer than a chunk, and a track of one sample
+    only at its own timestamp. An actor in every frame of the chunk therefore
+    gets one track; any other actor gets one single-sample track per frame it
+    is in, the second and later named ``<id>~<n>``. Tracks are marked
+    simulated so the renderer rebuilds their boxes every chunk.
     """
-    runs: dict[str, list[list[tuple[int, ActorState]]]] = {}
+    samples: dict[str, list[tuple[int, ActorState]]] = {}
     for index, frame in enumerate(frames):
         for actor in frame.actors:
-            tracks = runs.setdefault(actor.entity_id, [])
-            if tracks and tracks[-1][-1][0] == index - 1:
-                tracks[-1].append((index, actor))
-            else:
-                tracks.append([(index, actor)])
+            samples.setdefault(actor.entity_id, []).append((index, actor))
+    every_frame = list(range(len(frames)))
     result: list[DynamicActorTrajectory] = []
-    for entity_id in sorted(runs):
-        for number, track in enumerate(runs[entity_id]):
+    for entity_id in sorted(samples):
+        reported = samples[entity_id]
+        if [index for index, _ in reported] == every_frame:
+            runs = [reported]
+        else:
+            runs = [[sample] for sample in reported]
+        for number, track in enumerate(runs):
             indices = [index for index, _ in track]
             actors = [actor for _, actor in track]
             first = actors[0]
