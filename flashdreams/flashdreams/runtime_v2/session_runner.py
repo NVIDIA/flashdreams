@@ -217,6 +217,7 @@ def run_session(
                     raise TypeError("A UI loop must return at most one StepResult.")
                 result = raw_result
                 step_completed = True
+                window.ui_step_completed()
             finally:
                 ui_loop._finish_run(result, step_completed=step_completed)
             request = ui_loop.flush_ui_loop_requests()

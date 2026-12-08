@@ -5,7 +5,7 @@
 
 import logging
 import math
-from abc import ABC, abstractmethod
+from abc import ABC
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import final
@@ -135,6 +135,11 @@ class IClientWindow(InputSource, OutputSink, ABC):
         Args:
             new_window_size: Requested ``(width, height)`` in pixels.
         """
+        pass
+
+    # Optional to implement
+    def ui_step_completed(self) -> None:
+        """Observe one successfully completed UI-loop step."""
         pass
 
     # File Selector Methods & Members
