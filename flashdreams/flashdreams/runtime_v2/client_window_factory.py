@@ -382,6 +382,7 @@ def compose_client_window(
             on_open=source.start_session,
             on_close=source.end_session,
             on_ui_step_completed=source.ui_step_completed,
+            file_selector_source=source,
         )
     except Exception as error:
         try:

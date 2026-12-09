@@ -11,6 +11,7 @@ from flashdreams.api_v2.user_input_event import UserInputEvent
 from flashdreams.runtime_v2.selected_file import FileSelectionRequest
 from flashdreams.runtime_v2.session_desc import SessionDesc
 from flashdreams.runtime_v2.step_result import StepResult
+from flashdreams.runtime_v2.synthetic_input_source import SyntheticInputSource
 from flashdreams.runtime_v2.user_input_events import UserInputEvents
 
 
@@ -38,12 +39,14 @@ class CompositeClientWindow(IClientWindow):
         on_open: Callable[[], None] | None = None,
         on_close: Callable[[], None] | None = None,
         on_ui_step_completed: Callable[[], None] | None = None,
+        file_selector_source: SyntheticInputSource | None = None,
     ) -> None:
         self._primary_window = primary_window
         self._secondary_input_sources = tuple(secondary_input_sources)
         self._on_open = on_open
         self._on_close = on_close
         self._on_ui_step_completed = on_ui_step_completed
+        self._file_selector_source = file_selector_source
 
     @property
     def primary_window(self) -> IClientWindow:
@@ -57,6 +60,23 @@ class CompositeClientWindow(IClientWindow):
 
     def get_user_input_events(self) -> UserInputEvents:
         """Return primary input followed by each secondary source's input."""
+        source = self._file_selector_source
+        if source is not None:
+            completion = source.take_due_file_selection()
+            if completion is not None:
+                selector_id, event = completion
+                active = self._active_file_selector
+                if active is None:
+                    raise RuntimeError(
+                        "A scripted selected_files response is due, but no "
+                        "file-selector request is active."
+                    )
+                if active[0] != selector_id or active[1].request_id != event.request_id:
+                    raise RuntimeError(
+                        "A scripted selected_files response no longer matches the "
+                        "active file-selector request."
+                    )
+                self._complete_file_selector(selector_id, event.status, event.files)
         events = self._primary_window.get_user_input_events().get_events()
         for source in self._secondary_input_sources:
             events.extend(source.get_user_input_events().get_events())
@@ -89,11 +109,17 @@ class CompositeClientWindow(IClientWindow):
     def _request_file_selector(
         self, selector_id: int, request: FileSelectionRequest
     ) -> None:
-        """Ask the primary window to show a file selector."""
+        """Use a scripted file result or ask the primary window."""
+        source = self._file_selector_source
+        if source is not None and source.claim_file_selector(selector_id, request):
+            return
         self._primary_window._request_file_selector(selector_id, request)
 
     def _cancel_active_file_selectors(self) -> None:
-        """Ask the primary window to withdraw its active file selector."""
+        """Discard a scripted result or withdraw the primary selector."""
+        source = self._file_selector_source
+        if source is not None and source.cancel_claimed_file_selector():
+            return
         self._primary_window._cancel_active_file_selectors()
 
     def ui_step_completed(self) -> None:
