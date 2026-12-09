@@ -10,6 +10,8 @@ import math
 import pydoc
 import time
 import types
+from base64 import b64decode
+from binascii import Error as Base64Error
 from collections.abc import Callable
 from dataclasses import MISSING, dataclass, fields, replace
 from enum import Enum
@@ -20,6 +22,12 @@ from numpy import uint64
 
 from flashdreams.api_v2.input_source import InputSource
 from flashdreams.api_v2.user_input_event import UserInputEvent
+from flashdreams.runtime_v2.selected_file import (
+    FileSelectionRequest,
+    SelectedFile,
+    SelectedFilesStatus,
+)
+from flashdreams.runtime_v2.user_input_event import SelectedFilesUserInputEvent
 from flashdreams.runtime_v2.user_input_events import UserInputEvents
 
 
@@ -48,6 +56,14 @@ class _ScheduledEvent:
     event: UserInputEvent
 
 
+@dataclass(frozen=True, slots=True)
+class _ClaimedFileSelection:
+    """A scripted result claimed by one active file-selector request."""
+
+    selector_id: int
+    scheduled: _ScheduledEvent
+
+
 class SyntheticInputSource(InputSource):
     """Release descriptor events exactly once for their requested UI steps."""
 
@@ -67,11 +83,25 @@ class SyntheticInputSource(InputSource):
             TypeError: The descriptor has an invalid JSON value type.
             ValueError: The descriptor has an invalid or unsupported value.
         """
-        self._events = _load_descriptor(Path(path))
+        scheduled = _load_descriptor(Path(path))
+        self._events = [
+            item
+            for item in scheduled
+            if not isinstance(item.event, SelectedFilesUserInputEvent)
+        ]
+        self._file_selections = [
+            item
+            for item in scheduled
+            if isinstance(item.event, SelectedFilesUserInputEvent)
+        ]
+        self._has_file_selections = bool(self._file_selections)
         self._clock_ns = clock_ns
         self._session_started_ns: int | None = None
         self._input_events: list[UserInputEvent] = []
         self._next_event_index = 0
+        self._next_file_selection_index = 0
+        self._claimed_file_selection: _ClaimedFileSelection | None = None
+        self._file_selection_error: RuntimeError | None = None
         self._ui_step = 0
 
     def start_session(self) -> None:
@@ -85,12 +115,11 @@ class SyntheticInputSource(InputSource):
 
     def get_user_input_events(self) -> UserInputEvents:
         """Return events due for the next UI step, stamped at emission time."""
-        started_ns = self._session_started_ns
-        if started_ns is None:
+        if self._session_started_ns is None:
             raise RuntimeError(
                 "SyntheticInputSource.start_session() must run before polling."
             )
-        elapsed_us = uint64(max(0, self._clock_ns() - started_ns) // 1_000)
+        elapsed_us = self._session_timestamp_us()
         released, self._input_events = self._input_events, []
         while (
             self._next_event_index < len(self._events)
@@ -103,9 +132,88 @@ class SyntheticInputSource(InputSource):
 
     def put_user_input_event(self, event: UserInputEvent) -> None:
         """Queue an event with the active session's timestamp."""
+        self._input_events.append(
+            replace(event, timestamp=self._session_timestamp_us())
+        )
+
+    def _session_timestamp_us(self) -> uint64:
+        """Return microseconds elapsed on the active session clock."""
         started_ns = self._session_started_ns
         elapsed_ns = 0 if started_ns is None else max(0, self._clock_ns() - started_ns)
-        self._input_events.append(replace(event, timestamp=uint64(elapsed_ns // 1_000)))
+        return uint64(elapsed_ns // 1_000)
+
+    def claim_file_selector(
+        self, selector_id: int, request: FileSelectionRequest
+    ) -> bool:
+        """Claim ``request`` when this descriptor scripts file selections.
+
+        Mismatches are recorded for the next input poll because
+        ``IClientWindow.request_file_selector`` intentionally converts backend
+        exceptions into an ``UNAVAILABLE`` result.
+        """
+        if not self._has_file_selections:
+            return False
+        if self._claimed_file_selection is not None:
+            self._file_selection_error = RuntimeError(
+                "Synthetic file selector already has a claimed request."
+            )
+            return True
+        if self._next_file_selection_index >= len(self._file_selections):
+            self._file_selection_error = RuntimeError(
+                "No scripted selected_files response remains for active request "
+                f"{request.request_id!r}."
+            )
+            return True
+        scheduled = self._file_selections[self._next_file_selection_index]
+        event = cast(SelectedFilesUserInputEvent, scheduled.event)
+        if event.request_id != request.request_id:
+            self._file_selection_error = RuntimeError(
+                "Scripted selected_files response expects request_id="
+                f"{event.request_id!r}, but the active request_id is "
+                f"{request.request_id!r}."
+            )
+            return True
+        self._next_file_selection_index += 1
+        self._claimed_file_selection = _ClaimedFileSelection(
+            selector_id=selector_id, scheduled=scheduled
+        )
+        return True
+
+    def take_due_file_selection(
+        self,
+    ) -> tuple[int, SelectedFilesUserInputEvent] | None:
+        """Return the claimed result due now, or fail on replay divergence."""
+        if self._file_selection_error is not None:
+            raise self._file_selection_error
+        claimed = self._claimed_file_selection
+        if claimed is not None and claimed.scheduled.step <= self._ui_step:
+            self._claimed_file_selection = None
+            return claimed.selector_id, replace(
+                cast(SelectedFilesUserInputEvent, claimed.scheduled.event),
+                timestamp=self._session_timestamp_us(),
+            )
+        if claimed is None and self._next_file_selection_index < len(
+            self._file_selections
+        ):
+            scheduled = self._file_selections[self._next_file_selection_index]
+            if scheduled.step <= self._ui_step:
+                event = cast(SelectedFilesUserInputEvent, scheduled.event)
+                raise RuntimeError(
+                    f"Scripted selected_files response for request_id="
+                    f"{event.request_id!r} is due at UI step {scheduled.step}, "
+                    "but no matching file-selector request is active."
+                )
+        return None
+
+    def cancel_claimed_file_selector(self) -> bool:
+        """Discard a scripted result claimed by a session that is ending."""
+        claimed = self._claimed_file_selection is not None
+        error = self._file_selection_error
+        self._claimed_file_selection = None
+        self._file_selection_error = None
+        if error is not None:
+            raise error
+        return claimed
 
     def ui_step_completed(self) -> None:
         """Advance the replay schedule after one UI-loop step completes."""
@@ -158,13 +266,6 @@ def _decode_event(raw_event: object) -> UserInputEvent:
     event_type_name = raw_event.get("type")
     if not isinstance(event_type_name, str):
         raise TypeError("Descriptor event type must be a string.")
-    # ponytail: v1 excludes request-correlated file results; add a synthetic
-    # file-selector backend that validates FileSelectionRequest before support.
-    if event_type_name == "selected_files":
-        raise ValueError(
-            "Synthetic input descriptor version 1 does not support "
-            "request-correlated 'selected_files' events."
-        )
     schema = _descriptor_event_schema(event_type_name)
     allowed_fields = {field.name for field in schema.fields}
     if set(raw_event) - {"type"} - allowed_fields:
@@ -178,7 +279,16 @@ def _decode_event(raw_event: object) -> UserInputEvent:
         values[field.name] = _decode_value(
             raw_event[field.name], field.annotation, label=field.name
         )
-    return schema.event_type(**values)
+    event = schema.event_type(**values)
+    if (
+        isinstance(event, SelectedFilesUserInputEvent)
+        and event.status is SelectedFilesStatus.BUSY
+    ):
+        raise ValueError(
+            "Synthetic selected_files responses cannot script the derived "
+            "'busy' status."
+        )
+    return event
 
 
 def _descriptor_event_schema(event_type_name: str) -> _DescriptorEventSchema:
@@ -210,6 +320,8 @@ def _descriptor_event_schema(event_type_name: str) -> _DescriptorEventSchema:
 
 def _decode_value(value: object, annotation: object, *, label: str) -> object:
     """Validate a JSON value against the concrete event field annotation."""
+    if annotation is SelectedFile:
+        return _decode_selected_file(value, label=label)
     origin = get_origin(annotation)
     if origin is Literal:
         if value not in get_args(annotation):
@@ -264,6 +376,25 @@ def _decode_value(value: object, annotation: object, *, label: str) -> object:
         except (TypeError, ValueError) as error:
             raise ValueError(f"{label} has an unsupported value.") from error
     raise TypeError(f"Unsupported descriptor field type for {label}: {annotation!r}.")
+
+
+def _decode_selected_file(value: object, *, label: str) -> SelectedFile:
+    """Decode one self-contained base64 file fixture."""
+    if not isinstance(value, dict) or set(value) != {"name", "data_base64"}:
+        raise ValueError(
+            f"{label} entries must contain exactly 'name' and 'data_base64'."
+        )
+    name = value["name"]
+    data_base64 = value["data_base64"]
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"{label} file names must be non-empty strings.")
+    if not isinstance(data_base64, str):
+        raise TypeError(f"{label} data_base64 values must be strings.")
+    try:
+        data = b64decode(data_base64, validate=True)
+    except (Base64Error, ValueError) as error:
+        raise ValueError(f"{label} data_base64 is not valid base64.") from error
+    return SelectedFile(name=name, data=data)
 
 
 __all__ = ["SyntheticInputSource"]

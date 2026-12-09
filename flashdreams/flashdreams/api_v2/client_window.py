@@ -208,6 +208,8 @@ class IClientWindow(InputSource, OutputSink, ABC):
         selector_id: int,
         status: SelectedFilesStatus,
         files: tuple[SelectedFile, ...] = (),
+        *,
+        timestamp: uint64 = uint64(0),
     ) -> None:
         """Report the result for ``selector_id``; a stale id is dropped.
 
@@ -220,17 +222,21 @@ class IClientWindow(InputSource, OutputSink, ABC):
         self._active_file_selector = None
         request = active[1]
         status, files = _check_file_selection_result(request, status, files)
-        self.put_user_input_event(_selected_files_event(request, status, files))
+        self.put_user_input_event(
+            _selected_files_event(request, status, files, timestamp=timestamp)
+        )
 
 
 def _selected_files_event(
     request: FileSelectionRequest,
     status: SelectedFilesStatus,
     files: tuple[SelectedFile, ...] = (),
+    *,
+    timestamp: uint64 = uint64(0),
 ) -> SelectedFilesUserInputEvent:
     """Return the event answering ``request``."""
     return SelectedFilesUserInputEvent(
-        timestamp=uint64(0),
+        timestamp=timestamp,
         request_id=request.request_id,
         status=status,
         files=files,

@@ -3,10 +3,12 @@
 
 """CPU test for the v2 session loop, independent of any application."""
 
+import json
 import logging
 import queue
 import threading
 import time
+from base64 import b64encode
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -29,6 +31,7 @@ from flashdreams.api_v2.user_input_event import UserInputEvent
 from flashdreams.runtime_v2.blit_model_output_to_screen_loop import (
     BlitModelOutputToScreenLoop,
 )
+from flashdreams.runtime_v2.composite_client_window import CompositeClientWindow
 from flashdreams.runtime_v2.event_buffer import EventBuffer
 from flashdreams.runtime_v2.metrics_output_sink import MetricsOutputSink
 from flashdreams.runtime_v2.presentation_manager import (
@@ -47,6 +50,7 @@ from flashdreams.runtime_v2.session_desc import (
 )
 from flashdreams.runtime_v2.session_runner import _apply_window_requests, run_session
 from flashdreams.runtime_v2.step_result import StepResult
+from flashdreams.runtime_v2.synthetic_input_source import SyntheticInputSource
 from flashdreams.runtime_v2.user_input_event import (
     CloseUserInputEvent,
     KeyboardInputState,
@@ -1479,6 +1483,76 @@ def test_run_session_delivers_an_immediate_file_selection_result() -> None:
 
     assert [(pick.request_id, pick.status) for pick in picks] == [
         ("open-1", SelectedFilesStatus.UNAVAILABLE)
+    ]
+
+
+def test_run_session_replays_a_synthetic_file_selection(tmp_path: Path) -> None:
+    data = b"\x00replayed file\xff"
+    descriptor = tmp_path / "input.json"
+    descriptor.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "events": [
+                    {
+                        "on": "ui_loop",
+                        "at": 1,
+                        "event": {
+                            "type": "selected_files",
+                            "request_id": "open-1",
+                            "status": "ok",
+                            "files": [
+                                {
+                                    "name": "fixture.bin",
+                                    "data_base64": b64encode(data).decode("ascii"),
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    log = CallLog()
+    picks: list[SelectedFilesUserInputEvent] = []
+
+    class PickingSession(FakeSession):
+        def run_ui(self, step_index: int, events: UserInputEvents) -> list[StepResult]:
+            if self.ui_steps == 0:
+                self.ui_loop.request_file_selector(
+                    "open-1", accept=(".bin",), max_file_bytes=len(data)
+                )
+            self.ui_steps += 1
+            picks.extend(
+                event
+                for event in self.ui_loop.user_events.get_events()
+                if isinstance(event, SelectedFilesUserInputEvent)
+            )
+            return super().run_ui(step_index, events)
+
+    source = SyntheticInputSource(descriptor)
+    primary = RecordingClientWindow(log)
+    window = CompositeClientWindow(
+        primary,
+        secondary_input_sources=(source,),
+        on_open=source.start_session,
+        on_close=source.end_session,
+        on_ui_step_completed=source.ui_step_completed,
+        file_selector_source=source,
+    )
+    session_desc = replace(
+        _session_desc(), presentation_mode=PresentationMode.CONTINUOUS
+    )
+
+    run_session(PickingSession(session_desc, log), window, steps=4)
+
+    assert primary.file_selection_requests == []
+    assert len(picks) == 1
+    assert picks[0].request_id == "open-1"
+    assert picks[0].status is SelectedFilesStatus.OK
+    assert [(file.name, file.data) for file in picks[0].files] == [
+        ("fixture.bin", data)
     ]
 
 

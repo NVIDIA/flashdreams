@@ -4,17 +4,23 @@
 """CPU tests for descriptor-backed synthetic input."""
 
 import json
+from base64 import b64encode
 from pathlib import Path
 
 import pytest
 from numpy import uint64
 
+from flashdreams.runtime_v2.selected_file import (
+    FileSelectionRequest,
+    SelectedFilesStatus,
+)
 from flashdreams.runtime_v2.synthetic_input_source import SyntheticInputSource
 from flashdreams.runtime_v2.user_input_event import (
     CloseUserInputEvent,
     KeyboardInputState,
     KeyboardUserInputEvent,
     ResetUserInputEvent,
+    SelectedFilesUserInputEvent,
 )
 
 pytestmark = pytest.mark.ci_cpu
@@ -186,26 +192,123 @@ def test_the_parser_rejects_unsupported_v1_forms(
         SyntheticInputSource(_write_descriptor(tmp_path, contents))
 
 
-def test_v1_rejects_request_correlated_selected_files(tmp_path: Path) -> None:
+def test_v1_decodes_and_correlates_nested_selected_files(tmp_path: Path) -> None:
+    data = b"\x00synthetic\xff"
     path = _write_descriptor(
         tmp_path,
         _descriptor(
             [
                 {
                     "on": "ui_loop",
-                    "at": 0,
+                    "at": 1,
                     "event": {
                         "type": "selected_files",
                         "request_id": "open-1",
-                        "status": "cancelled",
+                        "status": "ok",
+                        "files": [
+                            {
+                                "name": "fixture.bin",
+                                "data_base64": b64encode(data).decode("ascii"),
+                            }
+                        ],
                     },
                 }
             ]
         ),
     )
 
-    with pytest.raises(
-        ValueError,
-        match="does not support request-correlated 'selected_files' events",
-    ):
-        SyntheticInputSource(path)
+    clock = _Clock(1_000_000)
+    source = SyntheticInputSource(path, clock_ns=clock)
+    source.start_session()
+    assert source.get_user_input_events().get_events() == []
+    source.ui_step_completed()
+    assert source.claim_file_selector(
+        7, FileSelectionRequest(request_id="open-1", initial_path="/tmp")
+    )
+
+    clock.now_ns = 1_007_000
+    selector_id, event = source.take_due_file_selection() or (None, None)
+
+    assert selector_id == 7
+    assert isinstance(event, SelectedFilesUserInputEvent)
+    assert event.get_timestamp() == 7
+    assert event.status is SelectedFilesStatus.OK
+    assert [(file.name, file.data) for file in event.files] == [("fixture.bin", data)]
+
+
+def test_selected_files_fails_without_an_active_request(tmp_path: Path) -> None:
+    source = SyntheticInputSource(
+        _write_descriptor(
+            tmp_path,
+            _descriptor(
+                [
+                    {
+                        "on": "ui_loop",
+                        "at": 0,
+                        "event": {
+                            "type": "selected_files",
+                            "request_id": "open-1",
+                            "status": "cancelled",
+                        },
+                    }
+                ]
+            ),
+        )
+    )
+    source.start_session()
+
+    with pytest.raises(RuntimeError, match="no matching file-selector request"):
+        source.take_due_file_selection()
+
+
+def test_selected_files_rejects_a_mismatched_request_on_poll(tmp_path: Path) -> None:
+    source = SyntheticInputSource(
+        _write_descriptor(
+            tmp_path,
+            _descriptor(
+                [
+                    {
+                        "on": "ui_loop",
+                        "at": 1,
+                        "event": {
+                            "type": "selected_files",
+                            "request_id": "expected",
+                            "status": "cancelled",
+                        },
+                    }
+                ]
+            ),
+        )
+    )
+    source.start_session()
+    source.claim_file_selector(
+        1, FileSelectionRequest(request_id="actual", initial_path="/tmp")
+    )
+
+    with pytest.raises(RuntimeError, match="expects request_id='expected'"):
+        source.take_due_file_selection()
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {
+            "type": "selected_files",
+            "request_id": "open-1",
+            "status": "busy",
+        },
+        {
+            "type": "selected_files",
+            "request_id": "open-1",
+            "status": "ok",
+            "files": [{"name": "fixture.bin", "data_base64": "not base64"}],
+        },
+    ],
+)
+def test_selected_files_rejects_invalid_scripted_results(
+    tmp_path: Path, event: object
+) -> None:
+    contents = _descriptor([{"on": "ui_loop", "at": 1, "event": event}])
+
+    with pytest.raises(ValueError):
+        SyntheticInputSource(_write_descriptor(tmp_path, contents))

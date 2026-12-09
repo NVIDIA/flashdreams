@@ -3,6 +3,10 @@
 
 """CPU tests for composing a primary window with auxiliary input."""
 
+import json
+from base64 import b64encode
+from collections.abc import Callable
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -15,12 +19,15 @@ from flashdreams.runtime_v2.composite_client_window import (
     CompositeClientWindow,
     CompositeClientWindowError,
 )
+from flashdreams.runtime_v2.mp4_client_window import Mp4ClientWindow
+from flashdreams.runtime_v2.null_client_window import NullClientWindow
 from flashdreams.runtime_v2.selected_file import (
     FileSelectionRequest,
     SelectedFilesStatus,
 )
 from flashdreams.runtime_v2.session_desc import SessionDesc
 from flashdreams.runtime_v2.step_result import StepResult
+from flashdreams.runtime_v2.synthetic_input_source import SyntheticInputSource
 from flashdreams.runtime_v2.user_input_event import (
     CloseUserInputEvent,
     FocusUserInputEvent,
@@ -28,6 +35,7 @@ from flashdreams.runtime_v2.user_input_event import (
     SelectedFilesUserInputEvent,
 )
 from flashdreams.runtime_v2.user_input_events import UserInputEvents
+from flashdreams.runtime_v2.webm_client_window import WebmClientWindow
 
 pytestmark = pytest.mark.ci_cpu
 
@@ -95,6 +103,34 @@ class _InputSource(InputSource):
         self._event = cast(ResetUserInputEvent | CloseUserInputEvent, event)
 
 
+def _synthetic_file_source(
+    tmp_path: Path,
+    events: list[dict[str, object]],
+    *,
+    clock_ns: Callable[[], int] | None = None,
+) -> SyntheticInputSource:
+    descriptor = tmp_path / "input.json"
+    descriptor.write_text(
+        json.dumps({"version": 1, "events": events}), encoding="utf-8"
+    )
+    if clock_ns is None:
+        return SyntheticInputSource(descriptor)
+    return SyntheticInputSource(descriptor, clock_ns=clock_ns)
+
+
+def _composite_with_synthetic_files(
+    source: SyntheticInputSource,
+) -> CompositeClientWindow:
+    return CompositeClientWindow(
+        NullClientWindow(),
+        secondary_input_sources=(source,),
+        on_open=source.start_session,
+        on_close=source.end_session,
+        on_ui_step_completed=source.ui_step_completed,
+        file_selector_source=source,
+    )
+
+
 def test_the_composite_preserves_primary_and_secondary_input_order() -> None:
     reset = ResetUserInputEvent(timestamp=uint64(0))
     close = CloseUserInputEvent(timestamp=uint64(0))
@@ -154,6 +190,205 @@ def test_injected_events_and_file_selectors_route_to_the_primary_window() -> Non
         ("selector", 2, request),
         ("selector", "cancel"),
     ]
+
+
+def test_synthetic_file_selector_replays_cancellation_and_sequential_pick(
+    tmp_path: Path,
+) -> None:
+    data = b"second"
+    source = _synthetic_file_source(
+        tmp_path,
+        [
+            {
+                "on": "ui_loop",
+                "at": 1,
+                "event": {
+                    "type": "selected_files",
+                    "request_id": "first",
+                    "status": "cancelled",
+                },
+            },
+            {
+                "on": "ui_loop",
+                "at": 2,
+                "event": {
+                    "type": "selected_files",
+                    "request_id": "second",
+                    "status": "ok",
+                    "files": [
+                        {
+                            "name": "second.bin",
+                            "data_base64": b64encode(data).decode("ascii"),
+                        }
+                    ],
+                },
+            },
+        ],
+    )
+    window = _composite_with_synthetic_files(source)
+    window.open(SessionDesc())
+    assert window.get_user_input_events().get_events() == []
+
+    window.ui_step_completed()
+    window.request_file_selector(FileSelectionRequest("first", "/tmp"))
+    first = window.get_user_input_events().get_events()
+    window.ui_step_completed()
+    window.request_file_selector(
+        FileSelectionRequest("second", "/tmp", accept=(".bin",))
+    )
+    second = window.get_user_input_events().get_events()
+
+    assert len(first) == 1
+    assert isinstance(first[0], SelectedFilesUserInputEvent)
+    assert (first[0].request_id, first[0].status, first[0].files) == (
+        "first",
+        SelectedFilesStatus.CANCELLED,
+        (),
+    )
+    assert len(second) == 1
+    assert isinstance(second[0], SelectedFilesUserInputEvent)
+    assert second[0].status is SelectedFilesStatus.OK
+    assert [(file.name, file.data) for file in second[0].files] == [
+        ("second.bin", data)
+    ]
+
+
+def test_synthetic_file_selector_uses_existing_request_policy(tmp_path: Path) -> None:
+    now_ns = 1_000_000
+    source = _synthetic_file_source(
+        tmp_path,
+        [
+            {
+                "on": "ui_loop",
+                "at": 1,
+                "event": {
+                    "type": "selected_files",
+                    "request_id": "open",
+                    "status": "ok",
+                    "files": [
+                        {
+                            "name": "too-large.bin",
+                            "data_base64": b64encode(b"12").decode("ascii"),
+                        }
+                    ],
+                },
+            }
+        ],
+        clock_ns=lambda: now_ns,
+    )
+    window = _composite_with_synthetic_files(source)
+    window.open(SessionDesc())
+    window.get_user_input_events()
+    window.ui_step_completed()
+    window.request_file_selector(FileSelectionRequest("open", "/tmp", max_file_bytes=1))
+    now_ns = 1_009_000
+
+    [event] = window.get_user_input_events().get_events()
+
+    assert isinstance(event, SelectedFilesUserInputEvent)
+    assert event.get_timestamp() == 9
+    assert event.status is SelectedFilesStatus.TOO_LARGE
+    assert event.files == ()
+
+
+def test_flush_discards_a_claimed_synthetic_file_result(tmp_path: Path) -> None:
+    source = _synthetic_file_source(
+        tmp_path,
+        [
+            {
+                "on": "ui_loop",
+                "at": 2,
+                "event": {
+                    "type": "selected_files",
+                    "request_id": "old",
+                    "status": "cancelled",
+                },
+            }
+        ],
+    )
+    window = _composite_with_synthetic_files(source)
+    window.open(SessionDesc())
+    window.get_user_input_events()
+    window.request_file_selector(FileSelectionRequest("old", "/tmp"))
+
+    window.flush_file_selectors()
+    window.ui_step_completed()
+    window.ui_step_completed()
+    window.open(SessionDesc())
+
+    assert window.get_user_input_events().get_events() == []
+
+
+def test_flush_surfaces_a_recorded_file_selection_mismatch(tmp_path: Path) -> None:
+    source = _synthetic_file_source(
+        tmp_path,
+        [
+            {
+                "on": "ui_loop",
+                "at": 1,
+                "event": {
+                    "type": "selected_files",
+                    "request_id": "expected",
+                    "status": "cancelled",
+                },
+            }
+        ],
+    )
+    window = _composite_with_synthetic_files(source)
+    window.open(SessionDesc())
+    window.request_file_selector(FileSelectionRequest("actual", "/tmp"))
+
+    with pytest.raises(RuntimeError, match="expects request_id='expected'"):
+        window.flush_file_selectors()
+
+
+@pytest.mark.parametrize("kind", ["null", "mp4", "webm"])
+def test_recording_windows_preserve_synthetic_file_timestamps(
+    tmp_path: Path, kind: str
+) -> None:
+    now_ns = 1_000_000
+    source = _synthetic_file_source(
+        tmp_path,
+        [
+            {
+                "on": "ui_loop",
+                "at": 1,
+                "event": {
+                    "type": "selected_files",
+                    "request_id": "open",
+                    "status": "cancelled",
+                },
+            }
+        ],
+        clock_ns=lambda: now_ns,
+    )
+    if kind == "null":
+        primary: IClientWindow = NullClientWindow()
+    elif kind == "mp4":
+        primary = Mp4ClientWindow(tmp_path / "unused.mp4")
+    else:
+        webm = WebmClientWindow.__new__(WebmClientWindow)
+        webm._input_events = []
+        primary = webm
+    window = CompositeClientWindow(
+        primary,
+        secondary_input_sources=(source,),
+        on_ui_step_completed=source.ui_step_completed,
+        file_selector_source=source,
+    )
+    source.start_session()
+    primary.put_user_input_event(ResetUserInputEvent(timestamp=uint64(5)))
+    window.ui_step_completed()
+    window.request_file_selector(FileSelectionRequest("open", "/tmp"))
+    now_ns = 1_007_000
+
+    events = window.get_user_input_events().get_events()
+
+    assert [type(event) for event in events] == [
+        ResetUserInputEvent,
+        SelectedFilesUserInputEvent,
+    ]
+    assert [event.get_timestamp() for event in events] == [5, 7]
 
 
 def test_lifecycle_and_results_reach_the_primary_window() -> None:
