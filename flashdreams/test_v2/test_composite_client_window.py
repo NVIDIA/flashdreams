@@ -5,6 +5,7 @@
 
 import json
 from base64 import b64encode
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -18,6 +19,7 @@ from flashdreams.runtime_v2.composite_client_window import (
     CompositeClientWindow,
     CompositeClientWindowError,
 )
+from flashdreams.runtime_v2.mp4_client_window import Mp4ClientWindow
 from flashdreams.runtime_v2.null_client_window import NullClientWindow
 from flashdreams.runtime_v2.selected_file import (
     FileSelectionRequest,
@@ -33,6 +35,7 @@ from flashdreams.runtime_v2.user_input_event import (
     SelectedFilesUserInputEvent,
 )
 from flashdreams.runtime_v2.user_input_events import UserInputEvents
+from flashdreams.runtime_v2.webm_client_window import WebmClientWindow
 
 pytestmark = pytest.mark.ci_cpu
 
@@ -101,13 +104,18 @@ class _InputSource(InputSource):
 
 
 def _synthetic_file_source(
-    tmp_path: Path, events: list[dict[str, object]]
+    tmp_path: Path,
+    events: list[dict[str, object]],
+    *,
+    clock_ns: Callable[[], int] | None = None,
 ) -> SyntheticInputSource:
     descriptor = tmp_path / "input.json"
     descriptor.write_text(
         json.dumps({"version": 1, "events": events}), encoding="utf-8"
     )
-    return SyntheticInputSource(descriptor)
+    if clock_ns is None:
+        return SyntheticInputSource(descriptor)
+    return SyntheticInputSource(descriptor, clock_ns=clock_ns)
 
 
 def _composite_with_synthetic_files(
@@ -246,6 +254,7 @@ def test_synthetic_file_selector_replays_cancellation_and_sequential_pick(
 
 
 def test_synthetic_file_selector_uses_existing_request_policy(tmp_path: Path) -> None:
+    now_ns = 1_000_000
     source = _synthetic_file_source(
         tmp_path,
         [
@@ -265,16 +274,19 @@ def test_synthetic_file_selector_uses_existing_request_policy(tmp_path: Path) ->
                 },
             }
         ],
+        clock_ns=lambda: now_ns,
     )
     window = _composite_with_synthetic_files(source)
     window.open(SessionDesc())
     window.get_user_input_events()
     window.ui_step_completed()
     window.request_file_selector(FileSelectionRequest("open", "/tmp", max_file_bytes=1))
+    now_ns = 1_009_000
 
     [event] = window.get_user_input_events().get_events()
 
     assert isinstance(event, SelectedFilesUserInputEvent)
+    assert event.get_timestamp() == 9
     assert event.status is SelectedFilesStatus.TOO_LARGE
     assert event.files == ()
 
@@ -305,6 +317,78 @@ def test_flush_discards_a_claimed_synthetic_file_result(tmp_path: Path) -> None:
     window.open(SessionDesc())
 
     assert window.get_user_input_events().get_events() == []
+
+
+def test_flush_surfaces_a_recorded_file_selection_mismatch(tmp_path: Path) -> None:
+    source = _synthetic_file_source(
+        tmp_path,
+        [
+            {
+                "on": "ui_loop",
+                "at": 1,
+                "event": {
+                    "type": "selected_files",
+                    "request_id": "expected",
+                    "status": "cancelled",
+                },
+            }
+        ],
+    )
+    window = _composite_with_synthetic_files(source)
+    window.open(SessionDesc())
+    window.request_file_selector(FileSelectionRequest("actual", "/tmp"))
+
+    with pytest.raises(RuntimeError, match="expects request_id='expected'"):
+        window.flush_file_selectors()
+
+
+@pytest.mark.parametrize("kind", ["null", "mp4", "webm"])
+def test_recording_windows_preserve_synthetic_file_timestamps(
+    tmp_path: Path, kind: str
+) -> None:
+    now_ns = 1_000_000
+    source = _synthetic_file_source(
+        tmp_path,
+        [
+            {
+                "on": "ui_loop",
+                "at": 1,
+                "event": {
+                    "type": "selected_files",
+                    "request_id": "open",
+                    "status": "cancelled",
+                },
+            }
+        ],
+        clock_ns=lambda: now_ns,
+    )
+    if kind == "null":
+        primary: IClientWindow = NullClientWindow()
+    elif kind == "mp4":
+        primary = Mp4ClientWindow(tmp_path / "unused.mp4")
+    else:
+        webm = WebmClientWindow.__new__(WebmClientWindow)
+        webm._input_events = []
+        primary = webm
+    window = CompositeClientWindow(
+        primary,
+        secondary_input_sources=(source,),
+        on_ui_step_completed=source.ui_step_completed,
+        file_selector_source=source,
+    )
+    source.start_session()
+    primary.put_user_input_event(ResetUserInputEvent(timestamp=uint64(5)))
+    window.ui_step_completed()
+    window.request_file_selector(FileSelectionRequest("open", "/tmp"))
+    now_ns = 1_007_000
+
+    events = window.get_user_input_events().get_events()
+
+    assert [type(event) for event in events] == [
+        ResetUserInputEvent,
+        SelectedFilesUserInputEvent,
+    ]
+    assert [event.get_timestamp() for event in events] == [5, 7]
 
 
 def test_lifecycle_and_results_reach_the_primary_window() -> None:

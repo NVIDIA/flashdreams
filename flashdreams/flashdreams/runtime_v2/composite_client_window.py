@@ -76,7 +76,12 @@ class CompositeClientWindow(IClientWindow):
                         "A scripted selected_files response no longer matches the "
                         "active file-selector request."
                     )
-                self._complete_file_selector(selector_id, event.status, event.files)
+                self._complete_file_selector(
+                    selector_id,
+                    event.status,
+                    event.files,
+                    timestamp=event.timestamp,
+                )
         events = self._primary_window.get_user_input_events().get_events()
         for source in self._secondary_input_sources:
             events.extend(source.get_user_input_events().get_events())

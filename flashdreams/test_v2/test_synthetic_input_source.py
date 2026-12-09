@@ -217,7 +217,8 @@ def test_v1_decodes_and_correlates_nested_selected_files(tmp_path: Path) -> None
         ),
     )
 
-    source = SyntheticInputSource(path)
+    clock = _Clock(1_000_000)
+    source = SyntheticInputSource(path, clock_ns=clock)
     source.start_session()
     assert source.get_user_input_events().get_events() == []
     source.ui_step_completed()
@@ -225,10 +226,12 @@ def test_v1_decodes_and_correlates_nested_selected_files(tmp_path: Path) -> None
         7, FileSelectionRequest(request_id="open-1", initial_path="/tmp")
     )
 
+    clock.now_ns = 1_007_000
     selector_id, event = source.take_due_file_selection() or (None, None)
 
     assert selector_id == 7
     assert isinstance(event, SelectedFilesUserInputEvent)
+    assert event.get_timestamp() == 7
     assert event.status is SelectedFilesStatus.OK
     assert [(file.name, file.data) for file in event.files] == [("fixture.bin", data)]
 

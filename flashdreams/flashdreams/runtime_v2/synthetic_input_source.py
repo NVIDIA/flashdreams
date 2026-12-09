@@ -115,12 +115,11 @@ class SyntheticInputSource(InputSource):
 
     def get_user_input_events(self) -> UserInputEvents:
         """Return events due for the next UI step, stamped at emission time."""
-        started_ns = self._session_started_ns
-        if started_ns is None:
+        if self._session_started_ns is None:
             raise RuntimeError(
                 "SyntheticInputSource.start_session() must run before polling."
             )
-        elapsed_us = uint64(max(0, self._clock_ns() - started_ns) // 1_000)
+        elapsed_us = self._session_timestamp_us()
         released, self._input_events = self._input_events, []
         while (
             self._next_event_index < len(self._events)
@@ -133,9 +132,15 @@ class SyntheticInputSource(InputSource):
 
     def put_user_input_event(self, event: UserInputEvent) -> None:
         """Queue an event with the active session's timestamp."""
+        self._input_events.append(
+            replace(event, timestamp=self._session_timestamp_us())
+        )
+
+    def _session_timestamp_us(self) -> uint64:
+        """Return microseconds elapsed on the active session clock."""
         started_ns = self._session_started_ns
         elapsed_ns = 0 if started_ns is None else max(0, self._clock_ns() - started_ns)
-        self._input_events.append(replace(event, timestamp=uint64(elapsed_ns // 1_000)))
+        return uint64(elapsed_ns // 1_000)
 
     def claim_file_selector(
         self, selector_id: int, request: FileSelectionRequest
@@ -183,8 +188,9 @@ class SyntheticInputSource(InputSource):
         claimed = self._claimed_file_selection
         if claimed is not None and claimed.scheduled.step <= self._ui_step:
             self._claimed_file_selection = None
-            return claimed.selector_id, cast(
-                SelectedFilesUserInputEvent, claimed.scheduled.event
+            return claimed.selector_id, replace(
+                cast(SelectedFilesUserInputEvent, claimed.scheduled.event),
+                timestamp=self._session_timestamp_us(),
             )
         if claimed is None and self._next_file_selection_index < len(
             self._file_selections
@@ -201,11 +207,13 @@ class SyntheticInputSource(InputSource):
 
     def cancel_claimed_file_selector(self) -> bool:
         """Discard a scripted result claimed by a session that is ending."""
-        if self._claimed_file_selection is None and self._file_selection_error is None:
-            return False
+        claimed = self._claimed_file_selection is not None
+        error = self._file_selection_error
         self._claimed_file_selection = None
         self._file_selection_error = None
-        return True
+        if error is not None:
+            raise error
+        return claimed
 
     def ui_step_completed(self) -> None:
         """Advance the replay schedule after one UI-loop step completes."""
