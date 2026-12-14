@@ -22,6 +22,7 @@ import io
 import json
 import queue
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -840,6 +841,25 @@ def test_relay_cli_passes_physical_wake_option(
     quest_relay.main()
     assert options["webxr"]._args.require_physical_wake is require_physical_wake
     assert options["webxr"]._args.cloudxr_port == 48323
+
+
+def test_sigterm_interrupts_the_code_prompt(monkeypatch):
+    stopped = []
+    previous = signal.signal(signal.SIGTERM, lambda *_: stopped.append(True))
+
+    def prompt(_message):
+        signal.raise_signal(signal.SIGTERM)
+        return "ABC123"  # A prompt that ignored SIGTERM would keep waiting.
+
+    monkeypatch.setattr("builtins.input", prompt)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            quest_relay._ask_code()
+        assert not stopped
+        signal.raise_signal(signal.SIGTERM)
+        assert stopped  # main()'s stop handler is back once the prompt ends.
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def test_relay_stop_during_connect_does_not_launch_usb(

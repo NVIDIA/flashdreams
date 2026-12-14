@@ -280,10 +280,15 @@ class QuestRelay:
 
 
 def _ask_code() -> str:
+    # input() resumes after a handler that returns, so SIGTERM raises like Ctrl-C
+    # here; run() then restores the headset.
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         return input("Press P in the viewer and enter the laptop code shown: ")
     except EOFError:
         raise ValueError("no laptop code was entered") from None
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def main() -> None:
