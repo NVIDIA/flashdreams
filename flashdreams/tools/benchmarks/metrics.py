@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, TypeGuard, cast
 
 _PERF_SUMMARY_RE = re.compile(
-    r"^\[perf\]\[(?P<label>[^\]]+) summary\]\s+"
+    r"\[perf\]\[(?P<label>[^\]]+) summary\]\s+"
     r"samples=(?P<samples>\d+)\s+warmup=(?P<warmup>\d+)\s+"
     r"window=(?P<window>\d+);(?P<body>.*)$"
 )
@@ -463,7 +463,7 @@ def _record_from_perf_summary_line(
     scenario_id: str,
     source: str,
 ) -> MetricRecord | None:
-    match = _PERF_SUMMARY_RE.match(line)
+    match = _PERF_SUMMARY_RE.search(line)
     if match is None:
         return None
     body = match.group("body")
