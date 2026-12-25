@@ -369,10 +369,11 @@ def test_malformed_stats_records_are_ignored(tmp_path: Path) -> None:
     assert records == []
 
 
-def test_log_perf_summary_records_median_and_p90(tmp_path: Path) -> None:
+@pytest.mark.parametrize("prefix", ["", "2026-01-01 | INFO | "])
+def test_log_perf_summary_records_median_and_p90(tmp_path: Path, prefix: str) -> None:
     log_path = tmp_path / "command.log"
     log_path.write_text(
-        "[perf][chunk summary] samples=2 warmup=1 window=2; "
+        f"{prefix}[perf][chunk summary] samples=2 warmup=1 window=2; "
         "chunk_total_s 12.0ms/20.0ms med/p90, "
         "pixel_fps 24.0fps/30.0fps med/p90\n",
         encoding="utf-8",
